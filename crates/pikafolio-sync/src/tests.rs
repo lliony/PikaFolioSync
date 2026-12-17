@@ -78,6 +78,34 @@ async fn service(root: &std::path::Path) -> Service {
     .unwrap()
 }
 #[tokio::test]
+async fn renew_expired_qr() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = service(dir.path()).await;
+    let old_qr = s.qr.clone();
+    let old = {
+        let mut p = s.core.pair.lock().unwrap();
+        p.invite.created -= std::time::Duration::from_secs(121);
+        p.invite.secret.clone()
+    };
+    let api = format!("http://{}/api/v1/pair", s.address);
+    let c = Client::builder().no_proxy().build().unwrap();
+    let pair = |secret: &str| {
+        c.post(&api)
+            .json(&json!({"name":"phone","secret":secret}))
+            .send()
+    };
+    assert_eq!(s.status()["seconds"], 0);
+    assert_eq!(pair(&old).await.unwrap().status(), 403);
+    s.refresh_qr().unwrap();
+    assert_ne!(old_qr, s.qr);
+    assert!(s.status()["seconds"].as_u64().unwrap() > 0);
+    assert_eq!(s.status()["count"], 1);
+    assert_eq!(pair(&old).await.unwrap().status(), 403);
+    let fresh = s.core.pair.lock().unwrap().invite.secret.clone();
+    assert!(pair(&fresh).await.unwrap().status().is_success());
+    assert!(s.refresh_qr().is_err());
+}
+#[tokio::test]
 async fn phone() {
     let dir = tempfile::tempdir().unwrap();
     let s = service(dir.path()).await;
@@ -85,7 +113,7 @@ async fn phone() {
     let c = Client::builder().no_proxy().build().unwrap();
     let pair = || {
         c.post(format!("{api}/pair"))
-            .json(&json!({"name":"phone","secret":s.core.secret}))
+            .json(&json!({"name":"phone","secret":s.core.pair.lock().unwrap().invite.secret}))
             .send()
     };
     let r: Value = pair().await.unwrap().json().await.unwrap();
@@ -227,7 +255,11 @@ async fn large_transfer() {
 async fn mobile_browser() {
     let dir = tempfile::tempdir().unwrap();
     let s = service(dir.path()).await;
-    let url = format!("http://{}/#{}", s.address, s.core.secret);
+    let url = format!(
+        "http://{}/#{}",
+        s.address,
+        s.core.pair.lock().unwrap().invite.secret
+    );
     let mut child =
         tokio::process::Command::new(std::env::var("PYTHON").unwrap_or("python3".into()))
             .arg("../../scripts/browser.py")

@@ -46,8 +46,31 @@ pub struct Share {
     pub name: String,
     pub thumb: Option<PathBuf>,
 }
+struct Invite {
+    secret: String,
+    created: Instant,
+}
+impl Default for Invite {
+    fn default() -> Self {
+        Self {
+            secret: id(),
+            created: Instant::now(),
+        }
+    }
+}
+impl Invite {
+    fn seconds(&self) -> u64 {
+        120u64.saturating_sub(self.created.elapsed().as_secs())
+    }
+    fn qr(&self, address: &str) -> Result<String> {
+        Ok(QrCode::new(format!("http://{address}/#{}", self.secret))?
+            .render::<svg::Color>()
+            .build())
+    }
+}
 #[derive(Default)]
 struct Pair {
+    invite: Invite,
     token: String,
     name: String,
     code: String,
@@ -64,8 +87,6 @@ struct Core {
     db: PathBuf,
     shares: HashMap<String, Share>,
     pair: Mutex<Pair>,
-    secret: String,
-    created: Instant,
     cert: Vec<u8>,
     tls: u16,
     batch: Arc<Mutex<Batch>>,
@@ -113,7 +134,7 @@ async fn pair(State(w): State<Web>, Json(r): Json<Request>) -> Api<Json<Value>> 
     let c = w.core;
     let mut p = c.pair.lock().unwrap();
     if !p.token.is_empty()
-        || (!w.secure && (r.secret != c.secret || c.created.elapsed().as_secs() >= 120))
+        || (!w.secure && (r.secret != p.invite.secret || p.invite.seconds() == 0))
     {
         return Err(forbidden());
     }
@@ -448,8 +469,6 @@ impl Service {
             db,
             shares: shares.into_iter().map(|s| (id(), s)).collect(),
             pair: Default::default(),
-            created: Instant::now(),
-            secret: id(),
             cert,
             tls: tls.local_addr()?.port(),
             batch: Default::default(),
@@ -458,9 +477,7 @@ impl Service {
             progress: Default::default(),
             imported: Box::new(imported),
         });
-        let qr = QrCode::new(format!("http://{address}/#{}", core.secret))?
-            .render::<svg::Color>()
-            .build();
+        let qr = core.pair.lock().unwrap().invite.qr(&address)?;
         let handles = [axum_server::Handle::new(), axum_server::Handle::new()];
         let plain = axum_server::from_tcp(http)?.handle(handles[0].clone());
         let encrypted = axum_server::from_tcp_rustls(tls, config)?.handle(handles[1].clone());
@@ -483,6 +500,14 @@ impl Service {
             tasks: Default::default(),
         })
     }
+    pub fn refresh_qr(&mut self) -> Result<()> {
+        let mut pair = self.core.pair.lock().unwrap();
+        ensure!(pair.token.is_empty(), "已有设备申请连接");
+        let invite = Invite::default();
+        self.qr = invite.qr(&self.address)?;
+        pair.invite = invite;
+        Ok(())
+    }
     pub fn approve(&self, code: &str, upload: bool, download: bool) -> Result<()> {
         let mut p = self.core.pair.lock().unwrap();
         ensure!(!p.token.is_empty() && code == p.code && !p.approved);
@@ -501,7 +526,7 @@ impl Service {
             .ok()
             .filter(|b| b.done)
             .map(|b| b.paths.clone());
-        json!({"history":*c.history.lock().unwrap(),"name":p.name,"code":p.code,"secure":p.secure,"approved":p.approved,"seconds":120u64.saturating_sub(c.created.elapsed().as_secs()),"peers":*c.peers.lock().unwrap(),"message":*c.message.lock().unwrap(),"progress":*c.progress.lock().unwrap(),"paths":paths,"count":c.shares.len(),"receive":c.target.is_some()})
+        json!({"history":*c.history.lock().unwrap(),"name":p.name,"code":p.code,"secure":p.secure,"approved":p.approved,"seconds":p.invite.seconds(),"peers":*c.peers.lock().unwrap(),"message":*c.message.lock().unwrap(),"progress":*c.progress.lock().unwrap(),"paths":paths,"count":c.shares.len(),"receive":c.target.is_some()})
     }
 }
 #[cfg(test)]
