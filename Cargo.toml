@@ -1,0 +1,6 @@
+[workspace]
+members=["crates/pikafolio-sync"]
+resolver="2"
+
+[profile.test.package.sha2]
+opt-level=3
