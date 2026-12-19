@@ -39,7 +39,7 @@
       "requireSignedVersion": true,
       "pubkey": "",
       "endpoints": [
-        "https://raw.githubusercontent.com/lliony/PikaSync/main/pikasync-update.json"
+        "https://gitee.com/llliony/pika-sync/raw/main/pikasync-update.json"
       ],
       "windows": {
         "installMode": "passive"

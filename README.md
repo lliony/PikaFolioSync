@@ -43,7 +43,7 @@ cargo build
 
 桌面端版本号在 `apps/pikasync/package.json`、`apps/pikasync/package-lock.json`、`apps/pikasync/src-tauri/Cargo.toml` 和 `apps/pikasync/src-tauri/tauri.conf.json` 保持一致；变更记录同时维护于根目录 `CHANGELOG.md` 与 `apps/pikasync/src/changelog.ts`。
 
-在线更新清单地址为 `https://raw.githubusercontent.com/lliony/PikaSync/main/pikasync-update.json`。当前仓库默认未配置签名公钥，`pubkey` 留空且未开启 `createUpdaterArtifacts`，界面仅支持查看版本、日志与检查清单；启用正式在线更新时按以下顺序接入：
+在线更新清单地址为 `https://gitee.com/llliony/pika-sync/raw/main/pikasync-update.json`。当前仓库默认未配置签名公钥，`pubkey` 留空且未开启 `createUpdaterArtifacts`，界面仅支持查看版本、日志与检查清单；启用正式在线更新时按以下顺序接入：
 
 1. 在本地安全目录生成 Tauri minisign 密钥对：`npm run tauri -- signer generate -w ~/.tauri/pikasync.key`（私钥与密码仅存本机或 CI Secret，禁止入库）。
 2. 将公钥填入 `apps/pikasync/src-tauri/tauri.conf.json` 的 `plugins.updater.pubkey`，并在 `bundle` 中开启 `"createUpdaterArtifacts": true`。

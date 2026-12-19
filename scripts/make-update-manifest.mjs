@@ -79,7 +79,7 @@ if (!signature || !fs.statSync(artifact).size) {
   throw new Error(`更新包或签名为空：${artifact}`);
 }
 
-const baseUrl = `https://github.com/lliony/PikaSync/releases/download/v${version}`;
+const baseUrl = `https://gitee.com/llliony/pika-sync/releases/download/v${version}`;
 const manifest = {
   version,
   notes,

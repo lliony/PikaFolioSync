@@ -104,12 +104,12 @@ describe('版本、日志与更新清单一致性', () => {
     assert.equal(manifest.version, version);
     assert.equal(tauri.plugins.updater.requireSignedVersion, true);
     assert.deepEqual(tauri.plugins.updater.endpoints, [
-      'https://raw.githubusercontent.com/lliony/PikaSync/main/pikasync-update.json',
+      'https://gitee.com/llliony/pika-sync/raw/main/pikasync-update.json',
     ]);
     for (const asset of Object.values(manifest.platforms)) {
       assert.ok(
         asset.url.startsWith(
-          `https://github.com/lliony/PikaSync/releases/download/v${manifest.version}/`,
+          `https://gitee.com/llliony/pika-sync/releases/download/v${manifest.version}/`,
         ),
       );
       assert.ok(asset.signature.trim().length > 0);

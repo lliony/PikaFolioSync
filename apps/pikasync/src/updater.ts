@@ -1,5 +1,5 @@
 // 版本检查与自动更新：封装 tauri-plugin-updater 与 tauri-plugin-process。
-// 更新源：GitHub raw 的 pikasync-update.json（签名校验由 Rust 侧完成）。
+// 更新源：Gitee raw 的 pikasync-update.json（签名校验由 Rust 侧完成）。
 import { check, type Update } from '@tauri-apps/plugin-updater';
 import { relaunch } from '@tauri-apps/plugin-process';
 
