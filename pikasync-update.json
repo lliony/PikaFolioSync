@@ -6,6 +6,10 @@
     "darwin-aarch64": {
       "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUcWFJSEpsUEs0aEpTMlVGQ3NsMEhpbWV2TzdDRUo4U3dzVDd2ME9UdGUrVDRDeGRrTk1TSG5abGFGT1pDTE8rUUEwZVFjVnVyakJkSWVoaVc1SWxudklWSnYyMGJjUHdzPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3Njg1MzU1CWZpbGU6UGlrYVN5bmMuYXBwLnRhci5negl2ZXJzaW9uOjAuMS4xCm9xRnRXZUk0SWs4dkdsZWZQY1d1UFJvMHRkK2FVZVExaHRNLy9weXR0RHpIN295bFc0aklvK3lBcmV6WGpiOXU2RkttSHJrSzYyS20yVWJlcUI1Y0FBPT0K",
       "url": "https://gitee.com/llliony/pika-sync/releases/download/v0.1.1/PikaSync.app.tar.gz"
+    },
+    "darwin-x86_64": {
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUcWFJSEpsUEs0aFByVWlEZGNvbDc5ek1Nb1B5YjhGcEV1S3lzRnp0TXBISUk3Tkdya1lNQmZVMi9YNzlQUEtWZHhVWGdZMUIya2szb0NjeU40bURwaFI5RHJsWjIzcUFvPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3Njg4MzEwCWZpbGU6UGlrYVN5bmMuYXBwLnRhci5negl2ZXJzaW9uOjAuMS4xCk1hbHFEK29peVIxZFJlQWVkNEpBOFFkVW5ybjV1ZFJzcStMc200YnRyVzd5WEhDL211U0lUSDZQaUF0Z29raDdQTGoxU3J4NHRFNE1wMVp4Q0xQRUFBPT0K",
+      "url": "https://gitee.com/llliony/pika-sync/releases/download/v0.1.1/PikaSync-x64.app.tar.gz"
     }
   }
 }

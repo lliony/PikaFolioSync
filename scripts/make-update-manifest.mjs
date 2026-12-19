@@ -23,9 +23,9 @@ if (
   throw new Error('请输入与 apps/pikasync 各配置一致的版本号');
 }
 
-const bundleDir = path.join(appDir, 'src-tauri/target/release/bundle');
 const product = config.productName;
 const target = process.argv[3]?.trim() || defaultTarget();
+const bundleDir = resolveBundleDir(target);
 const notes = process.argv[4] || extractNotes(version);
 if (!notes) {
   throw new Error(`未在 CHANGELOG.md 中找到 v${version} 的版本说明`);
@@ -36,6 +36,19 @@ function defaultTarget() {
   if (process.platform === 'darwin' && process.arch === 'x64') return 'darwin-x86_64';
   if (process.platform === 'win32' && process.arch === 'x64') return 'windows-x86_64';
   throw new Error(`暂不支持自动推断平台：${process.platform}-${process.arch}`);
+}
+
+function resolveBundleDir(platformKey) {
+  const override = process.env.PIKASYNC_BUNDLE_DIR?.trim();
+  if (override) return override;
+  if (platformKey === 'darwin-aarch64') return path.join(appDir, 'src-tauri/target/release/bundle');
+  if (platformKey === 'darwin-x86_64') {
+    const cross = path.join(appDir, 'src-tauri/target/x86_64-apple-darwin/release/bundle');
+    if (fs.existsSync(cross)) return cross;
+    return path.join(appDir, 'src-tauri/target/release/bundle');
+  }
+  if (platformKey === 'windows-x86_64') return path.join(appDir, 'src-tauri/target/release/bundle');
+  return path.join(appDir, 'src-tauri/target/release/bundle');
 }
 
 function extractNotes(ver) {
