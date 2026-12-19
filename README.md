@@ -43,12 +43,14 @@ cargo build
 
 桌面端版本号在 `apps/pikasync/package.json`、`apps/pikasync/package-lock.json`、`apps/pikasync/src-tauri/Cargo.toml` 和 `apps/pikasync/src-tauri/tauri.conf.json` 保持一致；变更记录同时维护于根目录 `CHANGELOG.md` 与 `apps/pikasync/src/changelog.ts`。
 
-在线更新清单地址为 `https://gitee.com/llliony/pika-sync/raw/main/pikasync-update.json`。当前仓库默认未配置签名公钥，`pubkey` 留空且未开启 `createUpdaterArtifacts`，界面仅支持查看版本、日志与检查清单；启用正式在线更新时按以下顺序接入：
+在线更新清单地址为 `https://gitee.com/llliony/pika-sync/raw/main/pikasync-update.json`。当前已配置 minisign 签名公钥并开启 `createUpdaterArtifacts`，应用启动后自动检查更新，发现新版本时提示下载并安装。发布新版本按以下顺序执行：
 
-1. 在本地安全目录生成 Tauri minisign 密钥对：`npm run tauri -- signer generate -w ~/.tauri/pikasync.key`（私钥与密码仅存本机或 CI Secret，禁止入库）。
-2. 将公钥填入 `apps/pikasync/src-tauri/tauri.conf.json` 的 `plugins.updater.pubkey`，并在 `bundle` 中开启 `"createUpdaterArtifacts": true`。
-3. 签名构建后运行 `node scripts/make-update-manifest.mjs <版本号> [darwin-aarch64|darwin-x86_64|windows-x86_64]` 生成被忽略的 `updates/pikasync-update.json`。
-4. 上传 Release 附件并核验 URL 可访问后，再将各平台条目合并提交到根目录 `pikasync-update.json`。
+1. 同步提升版本号：`apps/pikasync/package.json`、`apps/pikasync/package-lock.json`、`apps/pikasync/src-tauri/Cargo.toml`、`apps/pikasync/src-tauri/Cargo.lock`、`apps/pikasync/src-tauri/tauri.conf.json`，并更新 `CHANGELOG.md` 与 `apps/pikasync/src/changelog.ts`。
+2. 在 `apps/pikasync` 执行签名构建：`TAURI_SIGNING_PRIVATE_KEY="$HOME/.tauri/pikasync.key" npm run tauri -- build --bundles "app,dmg"`（私钥与密码仅存本机或 CI Secret，禁止入库）。
+3. 在仓库根目录运行 `node scripts/make-update-manifest.mjs <版本号>` 生成被忽略的 `updates/pikasync-update.json`。
+4. 在 Gitee 与 GitHub 创建对应版本的 Release，上传 `dmg` 与 `PikaSync.app.tar.gz` 附件，核验 URL 可访问后，将 `updates/pikasync-update.json` 同步到根目录 `pikasync-update.json` 并提交。
+
+GitHub 发布示例：`gh release create v<版本号> <dmg路径> --repo lliony/PikaSync --target main`。
 
 ## 内核与网页验证
 

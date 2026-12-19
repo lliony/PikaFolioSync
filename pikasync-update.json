@@ -1,5 +1,11 @@
 {
-  "version": "0.1.0",
-  "notes": "PikaSync 首版基线，尚未开放在线更新。",
-  "platforms": {}
+  "version": "0.1.1",
+  "notes": "### 新增功能\n\n- 启用在线自动更新：配置 minisign 签名公钥并开启更新产物签名构建。\n- 启动时与后台定时检查更新，默认仅检查并在有新版本时提示，支持手动下载与安装。\n\n### 修复与优化\n\n- 未配置签名时界面保持只读，签名配置完成后可自动下载并安装更新。",
+  "pub_date": "2026-12-19T13:02:38.292Z",
+  "platforms": {
+    "darwin-aarch64": {
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUcWFJSEpsUEs0aEpTMlVGQ3NsMEhpbWV2TzdDRUo4U3dzVDd2ME9UdGUrVDRDeGRrTk1TSG5abGFGT1pDTE8rUUEwZVFjVnVyakJkSWVoaVc1SWxudklWSnYyMGJjUHdzPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3Njg1MzU1CWZpbGU6UGlrYVN5bmMuYXBwLnRhci5negl2ZXJzaW9uOjAuMS4xCm9xRnRXZUk0SWs4dkdsZWZQY1d1UFJvMHRkK2FVZVExaHRNLy9weXR0RHpIN295bFc0aklvK3lBcmV6WGpiOXU2RkttSHJrSzYyS20yVWJlcUI1Y0FBPT0K",
+      "url": "https://gitee.com/llliony/pika-sync/releases/download/v0.1.1/PikaSync.app.tar.gz"
+    }
+  }
 }

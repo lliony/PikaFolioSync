@@ -10,6 +10,15 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '0.1.1',
+    date: '2026-12-19',
+    added: [
+      '启用在线自动更新：配置 minisign 签名公钥并开启更新产物签名构建。',
+      '启动时与后台定时检查更新，默认仅检查并在有新版本时提示，支持手动下载与安装。',
+    ],
+    fixed: ['未配置签名时界面保持只读，签名配置完成后可自动下载并安装更新。'],
+  },
+  {
     version: '0.1.0',
     date: '2026-12-19',
     added: [
