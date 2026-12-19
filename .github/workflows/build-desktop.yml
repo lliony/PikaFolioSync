@@ -1,0 +1,78 @@
+name: PikaSync desktop
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  core:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: mobile-web/package-lock.json
+      - name: Rebuild embedded web client
+        working-directory: mobile-web
+        run: npm ci --replace-registry-host=always && npm run build
+      - name: Check embedded assets and Rust core
+        run: |
+          git diff --exit-code -- crates/pikafolio-sync/web/index.html
+          rustup component add rustfmt clippy
+          cargo fmt --check
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked
+      - name: Loopback, browser and large transfer tests
+        run: |
+          python3 -m venv "$RUNNER_TEMP/browser"
+          export PYTHON="$RUNNER_TEMP/browser/bin/python"
+          "$PYTHON" -m pip install playwright
+          cargo test --locked -- --ignored
+
+  desktop:
+    needs: core
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            bundles: app,dmg
+          - os: windows-latest
+            bundles: nsis,msi
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: apps/lan-drop
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/lan-drop/package-lock.json
+      - run: npm ci
+      - run: npm run build
+      - run: rustup component add rustfmt clippy
+      - run: cargo fmt --manifest-path src-tauri/Cargo.toml --check
+      - run: cargo clippy --manifest-path src-tauri/Cargo.toml --locked --all-targets -- -D warnings
+      - run: cargo test --manifest-path src-tauri/Cargo.toml --locked
+      - run: npm run tauri -- build --bundles "${{ matrix.bundles }}"
+      - name: Preserve macOS bundle permissions
+        if: runner.os == 'macOS'
+        working-directory: apps/lan-drop/src-tauri/target/release/bundle
+        run: ditto -c -k --sequesterRsrc --keepParent macos/PikaSync.app PikaSync.app.zip
+      - uses: actions/upload-artifact@v7
+        with:
+          name: PikaSync-${{ runner.os }}-${{ runner.arch }}
+          if-no-files-found: error
+          path: |
+            apps/lan-drop/src-tauri/target/release/bundle/PikaSync.app.zip
+            apps/lan-drop/src-tauri/target/release/bundle/dmg/*.dmg
+            apps/lan-drop/src-tauri/target/release/bundle/nsis/*.exe
+            apps/lan-drop/src-tauri/target/release/bundle/msi/*.msi

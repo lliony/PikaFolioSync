@@ -7,7 +7,9 @@ edition="2024"
 axum="0.8"
 axum-server={version="0.8",features=["tls-rustls"]}
 tokio={version="1",features=["full"]}
-tokio-util={version="0.7",features=["io"]}
+tokio-util={version="0.7",features=["io","rt"]}
+futures-util={version="0.3",default-features=false}
+icu_normalizer={version="2",default-features=false,features=["compiled_data"]}
 tokio-stream="0.1"
 serde={version="1",features=["derive"]}
 serde_json="1"
@@ -21,7 +23,14 @@ mdns-sd="0.17"
 if-addrs="0.14"
 rcgen="0.14"
 reqwest={version="0.13",features=["json"]}
+rustls={version="0.23",default-features=false,features=["aws-lc-rs"]}
 chrono="0.4"
 anyhow="1"
 percent-encoding="2"
 tempfile="3"
+
+[target.'cfg(unix)'.dependencies]
+libc="0.2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys={version="0.61",features=["Win32_Storage_FileSystem","Win32_Foundation"]}

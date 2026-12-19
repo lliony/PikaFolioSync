@@ -6,97 +6,215 @@ import { zipSync } from 'fflate';
 import './style.css';
 
 const block = 4194304,
-  sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  sleep = (ms: number) => new Promise((r) => setTimeout(r, ms)),
+  mb = (bytes: number) => (bytes / 1048576).toFixed(1),
+  errorText = (e: unknown) =>
+    e instanceof Error ? e.message : String(e).replace(/^Error:\s*/, '');
+
+const MiB = 1024 * 1024;
+const sizeText = (n: number) =>
+  n < 1024
+    ? n + ' B'
+    : n < MiB
+      ? (n / 1024).toFixed(1) + ' KB'
+      : n < 1024 * MiB
+        ? mb(n) + ' MB'
+        : (n / (1024 * MiB)).toFixed(1) + ' GB';
 let token = sessionStorage.token || '';
 const secret = location.hash.slice(1);
 history.replaceState(null, '', '/');
+
+class HttpError extends Error {
+  constructor(
+    readonly status: number,
+    readonly path: string,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
 async function request(
   path: string,
   method = 'GET',
   data?: unknown,
   signal?: AbortSignal,
+  key?: string,
 ) {
   const binary = data instanceof Blob;
   const r = await fetch('/api/v1' + path, {
     method,
-    signal,
+    signal:
+      signal && AbortSignal.any
+        ? AbortSignal.any([signal, AbortSignal.timeout(180000)])
+        : signal,
     headers: {
-      Authorization: 'Bearer ' + token,
+      ...(token ? { Authorization: 'Bearer ' + token } : {}),
+      ...(key ? { 'X-Batch-Key': key } : {}),
       ...(binary ? {} : { 'Content-Type': 'application/json' }),
     },
     body: binary ? data : JSON.stringify(data),
   });
-  if (!r.ok) throw Error((await r.text()) || '连接失败，请重新扫码');
+  if (!r.ok)
+    throw new HttpError(
+      r.status,
+      path,
+      (await r.text()) || '连接失败，请重新扫码',
+    );
   return r;
 }
 const json = async (...args: Parameters<typeof request>) =>
   (await request(...args)).json();
-type Access = { approved: boolean; upload: boolean; download: boolean };
+
+type Info = {
+  policy: 'media' | 'any';
+  device_name: string;
+  pin_pairing: boolean;
+};
+type Access = Info & {
+  approved: boolean;
+  upload: boolean;
+  download: boolean;
+  count: number;
+  shares_version: number;
+};
 type Plan = {
   id: string;
+  done: boolean;
+  count: number;
   files: { offset: number; id: string; skip: boolean }[];
 };
-type Item = { name: string; id: string; thumb: boolean };
+type Item = { name: string; id: string; thumb: boolean; size: number };
 const resource = (item: Item, kind = 'original') =>
   '/shares/current/files/' + item.id + '/' + kind;
-function Photo({ item }: { item: Item }) {
+
+function Photo({ item, report }: { item: Item; report: (e: unknown) => void }) {
   const [src, setSrc] = useState(''),
     [full, setFull] = useState('');
   const dialog = useRef<HTMLDialogElement>(null),
     button = useRef<HTMLButtonElement>(null);
+  const image = /\.(jpe?g|png|webp|gif|bmp|avif|heic|heif)$/i.test(item.name);
+  const ext = item.name
+    .split('/')
+    .pop()!
+    .match(/\.([^.]+)$/)?.[1];
+  const preview = useRef<AbortController | null>(null);
+
   useEffect(() => {
-    let url = '',
-      alive = true;
+    const controller = new AbortController();
+    let url = '';
     const observer = new IntersectionObserver((entries) => {
       if (entries.some((e) => e.isIntersecting)) {
         observer.disconnect();
-        request(resource(item, item.thumb ? 'thumb' : 'original'))
+        request(
+          resource(item, item.thumb ? 'thumb' : 'original'),
+          'GET',
+          undefined,
+          controller.signal,
+        )
           .then((r) => r.blob())
           .then((b) => {
-            if (alive) setSrc((url = URL.createObjectURL(b)));
+            if (!controller.signal.aborted)
+              setSrc((url = URL.createObjectURL(b)));
           })
-          .catch(() => {});
+          .catch((e) => {
+            if (e instanceof HttpError && e.status === 403) report(e);
+          });
       }
     });
-    if (
-      button.current &&
-      (item.thumb || /\.(jpe?g|png|webp|gif)$/i.test(item.name))
-    )
+    if (button.current && (item.thumb || (image && item.size <= 8 * MiB)))
       observer.observe(button.current);
     return () => {
-      alive = false;
+      controller.abort();
+      preview.current?.abort();
       observer.disconnect();
       URL.revokeObjectURL(url);
     };
-  }, [item]);
+  }, [item.id]);
+  useEffect(() => () => URL.revokeObjectURL(full), [full]);
+
+  async function open() {
+    if (image && item.size > 16 * MiB) {
+      report(new Error('原图超过 16 MB，请直接下载'));
+      return;
+    }
+    dialog.current?.showModal();
+    if (!image || (!item.thumb && src)) return;
+    const controller = new AbortController();
+    preview.current = controller;
+    try {
+      const blob = await (
+        await request(resource(item), 'GET', undefined, controller.signal)
+      ).blob();
+      if (!controller.signal.aborted) setFull(URL.createObjectURL(blob));
+    } catch (e) {
+      if (!controller.signal.aborted) {
+        dialog.current?.close();
+        report(e);
+      }
+    }
+  }
   return (
     <>
       <button
+        class="thumb"
         ref={button}
-        disabled={!src}
-        onClick={async () => {
-          dialog.current?.showModal();
-          if (/\.(jpe?g|png|webp|gif)$/i.test(item.name)) {
-            const blob = await (await request(resource(item))).blob();
-            if (dialog.current?.open) setFull(URL.createObjectURL(blob));
-          }
-        }}
+        disabled={!image && !src}
+        onClick={open}
       >
-        {src ? <img src={src} alt={item.name} /> : '原始文件'}
+        {src ? (
+          <img src={src} alt={item.name} />
+        ) : (
+          <span class="badge">{ext?.slice(0, 8).toUpperCase() || '文件'}</span>
+        )}
       </button>
       <dialog
         ref={dialog}
         onClose={() => {
-          URL.revokeObjectURL(full);
+          preview.current?.abort();
           setFull('');
         }}
       >
-        <img src={full || src} alt={item.name} />
+        {full || src ? (
+          <img src={full || src} alt={item.name} />
+        ) : (
+          <p>加载中…</p>
+        )}
         <button onClick={() => dialog.current?.close()}>关闭</button>
       </dialog>
     </>
   );
 }
+
+function zipNames(items: Item[]) {
+  const used = new Set<string>();
+  const fold = (s: string) => s.toLowerCase().normalize('NFC');
+  for (const { name } of items) {
+    const segments = name.split('/');
+    if (
+      segments.some(
+        (s) =>
+          !s ||
+          s.startsWith('.') ||
+          /[\\:\x00-\x1f]/.test(s) ||
+          /[ .]$/.test(s),
+      )
+    )
+      throw Error('文件路径不安全，请单独下载');
+    for (let i = 1; i < segments.length; i++)
+      used.add(fold(segments.slice(0, i).join('/')));
+  }
+  return items.map(({ name }) => {
+    const dot = name.lastIndexOf('.');
+    const end = dot > name.lastIndexOf('/') ? dot : name.length;
+    let result = name;
+    for (let n = 1; used.has(fold(result)) || result === '__proto__'; n++)
+      result = name.slice(0, end) + ' (' + n + ')' + name.slice(end);
+    used.add(fold(result));
+    return result;
+  });
+}
+
 function save(blob: Blob, name: string) {
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
@@ -104,8 +222,11 @@ function save(blob: Blob, name: string) {
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 60000);
 }
+
 function App() {
   const [message, msg] = useState('正在配对…'),
+    [info, setInfo] = useState<Info>(),
+    [session, setSession] = useState(''),
     [access, setAccess] = useState<Access>(),
     [send, tab] = useState(true);
   const [plan, setPlan] = useState<Plan>(),
@@ -113,259 +234,627 @@ function App() {
     [items, setItems] = useState<Item[]>([]),
     [selected, select] = useState<string[]>([]);
   const [busy, setBusy] = useState(false),
+    [failed, setFailed] = useState(false),
     [progress, setProgress] = useState(0);
   const abort = useRef<AbortController | null>(null);
+  const selectedIds = new Set(selected);
+  const listing = useRef<AbortController | null>(null);
+  const statusId = useRef(0);
+  const any = (access || info)?.policy === 'any';
+
+  async function refresh() {
+    listing.current?.abort();
+    const controller = new AbortController();
+    listing.current = controller;
+    const timeout = setTimeout(() => controller.abort(), 15000);
+    try {
+      const list: Item[] = await json(
+        '/shares/current',
+        'GET',
+        undefined,
+        controller.signal,
+      );
+      if (controller.signal.aborted) return false;
+      const ids = new Set(list.map((s) => s.id));
+      select((old) => old.filter((id) => ids.has(id)));
+      setItems(list);
+    } catch (e) {
+      if (!controller.signal.aborted)
+        msg(
+          e instanceof HttpError && e.status === 403
+            ? '文件列表已更新'
+            : errorText(e),
+        );
+      return false;
+    } finally {
+      clearTimeout(timeout);
+    }
+    return true;
+  }
+
+  function report(e: unknown) {
+    if (
+      e instanceof HttpError &&
+      e.status === 403 &&
+      e.path.startsWith('/shares/')
+    ) {
+      msg('文件列表已更新');
+      void refresh();
+    } else msg(errorText(e));
+  }
+
+  function disconnect() {
+    statusId.current++;
+    token = '';
+    sessionStorage.removeItem('token');
+    sessionStorage.removeItem('code');
+    abort.current?.abort();
+    abort.current = null;
+    listing.current?.abort();
+    sessionStorage.removeItem('batchKey');
+    setSession('');
+    setAccess(undefined);
+    setPlan(undefined);
+    setFiles([]);
+    setItems([]);
+    select([]);
+    setBusy(false);
+    setFailed(false);
+    msg('连接已断开');
+  }
+
   async function run(action: (signal: AbortSignal) => Promise<void>) {
     const controller = new AbortController();
     abort.current = controller;
     setBusy(true);
+    setFailed(false);
     setProgress(0);
+    const lock = await navigator.wakeLock?.request('screen').catch(() => null);
     try {
+      controller.signal.throwIfAborted();
       await action(controller.signal);
     } catch (e) {
-      msg(controller.signal.aborted ? '已取消，可重新选择续传' : String(e));
-      controller.abort();
+      if (controller === abort.current && !controller.signal.aborted) {
+        setFailed(true);
+        report(e);
+        controller.abort();
+      }
     } finally {
-      setBusy(false);
+      await lock?.release().catch(() => {});
+      if (controller === abort.current) {
+        abort.current = null;
+        setBusy(false);
+      }
     }
   }
+
+  async function connect(
+    credentials: { secret?: string; pin?: string; name: string },
+    signal: AbortSignal,
+  ) {
+    const r = await json('/pair', 'POST', credentials, signal);
+    sessionStorage.removeItem('batchKey');
+    sessionStorage.token = token = r.token;
+    sessionStorage.code = r.code;
+    setSession(token);
+  }
+
   useEffect(() => {
     void run(async (signal) => {
+      const details: Info = await json('/info', 'GET', undefined, signal);
+      setInfo(details);
+      document.title =
+        details.policy === 'any' ? 'PikaSync 快传' : 'PikaFolio 快传';
       if (secret) {
-        const r = await json('/pair', 'POST', {
-          secret,
-          name: navigator.userAgent.slice(0, 60),
-        });
-        sessionStorage.token = token = r.token;
-        sessionStorage.code = r.code;
-      }
-      msg('请在电脑上核对 ' + sessionStorage.code + ' 并允许连接');
-      while (!signal.aborted) {
-        const state: Access = await json('/status');
-        if (state.approved) {
-          setAccess(state);
-          tab(state.upload);
-          msg('已连接');
-          if (state.download) setItems(await json('/shares/current'));
-          break;
-        }
-        await sleep(1000);
-      }
+        await connect(
+          {
+            secret,
+            name: localStorage.deviceName || navigator.userAgent.slice(0, 60),
+          },
+          signal,
+        );
+      } else if (token) {
+        setSession(token);
+      } else
+        msg(
+          details.pin_pairing
+            ? '请输入电脑上显示的 6 位连接口令'
+            : '请扫描电脑上的二维码连接',
+        );
     });
   }, []);
-  function prepare(list: File[]) {
-    setFiles(list);
-    setPlan(undefined);
-    void run(async (signal) => {
-      const entries = [];
-      for (const file of list) {
-        msg('检查文件 ' + (entries.length + 1) + ' / ' + list.length);
-        const h = sha256.create();
-        for (let i = 0; i < file.size; i += block) {
-          signal.throwIfAborted();
-          h.update(
-            new Uint8Array(await file.slice(i, i + block).arrayBuffer()),
-          );
+
+  useEffect(() => {
+    if (!session) return;
+    let previous: Access | undefined;
+    let timer: number;
+    let pending: AbortController | undefined;
+    msg('请在电脑上核对 ' + sessionStorage.code + ' 并允许连接');
+    async function poll() {
+      const id = ++statusId.current;
+      pending = new AbortController();
+      const timeout = setTimeout(() => pending?.abort(), 15000);
+      try {
+        const state: Access = await json(
+          '/status',
+          'GET',
+          undefined,
+          pending.signal,
+        );
+        if (id !== statusId.current || !state.approved) return;
+        if (!previous) {
+          tab(state.upload);
+          msg('已连接');
         }
-        entries.push({
-          name: file.name,
-          size: file.size,
-          hash: bytesToHex(h.digest()),
-        });
-        setProgress(entries.length / list.length);
+        setAccess(state);
+        if (state.download) {
+          if (
+            !previous?.download ||
+            previous.count !== state.count ||
+            previous.shares_version !== state.shares_version
+          ) {
+            if (!(await refresh())) return;
+          }
+        } else if (previous?.download) {
+          listing.current?.abort();
+          setItems([]);
+          select([]);
+          tab(true);
+        }
+        previous = state;
+      } catch (e) {
+        if (id !== statusId.current) return;
+        if (e instanceof HttpError && e.status === 403) disconnect();
+        else if (!previous) msg('等待电脑连接…');
+      } finally {
+        clearTimeout(timeout);
+        if (id === statusId.current) timer = window.setTimeout(poll, 2000);
       }
-      const p: Plan = await json('/transfers', 'POST', entries, signal);
-      setPlan(p);
+    }
+    void poll();
+    return () => {
+      statusId.current++;
+      clearTimeout(timer);
+      pending?.abort();
+      listing.current?.abort();
+    };
+  }, [session]);
+
+  async function discard() {
+    const key = sessionStorage.batchKey;
+    if (!key) return;
+    await request(
+      '/transfers/by-key/' + key,
+      'DELETE',
+      undefined,
+      AbortSignal.timeout(15000),
+    );
+    if (sessionStorage.batchKey === key) sessionStorage.removeItem('batchKey');
+  }
+
+  function clear() {
+    abort.current?.abort();
+    void run(async (signal) => {
+      await discard();
+      signal.throwIfAborted();
+      setPlan(undefined);
+      setFiles([]);
+      msg('已连接');
+    });
+  }
+
+  async function hashAndCreate(
+    list: File[],
+    signal: AbortSignal,
+  ): Promise<Plan> {
+    if (list.length > 10000) throw Error('一次最多发送 10000 个文件');
+    if (list.some((file) => !file.size))
+      throw Error('不支持空文件，请重新选择');
+    if (list.some((file) => file.size > 64 * 1024 * MiB))
+      throw Error('单个文件不能超过 64 GiB');
+    const entries = [];
+    for (const file of list) {
+      msg('准备中 · 校验文件 ' + (entries.length + 1) + ' / ' + list.length);
+      const h = sha256.create();
+      for (let i = 0; i < file.size; i += block) {
+        signal.throwIfAborted();
+        h.update(new Uint8Array(await file.slice(i, i + block).arrayBuffer()));
+      }
+      entries.push({
+        name: file.webkitRelativePath || file.name,
+        size: file.size,
+        hash: bytesToHex(h.digest()),
+      });
+      setProgress(entries.length / list.length);
+    }
+
+    signal.throwIfAborted();
+    sessionStorage.batchKey ||= bytesToHex(
+      crypto.getRandomValues(new Uint8Array(16)),
+    );
+    const created: Plan = await json(
+      '/transfers',
+      'POST',
+      entries,
+      signal,
+      sessionStorage.batchKey,
+    );
+    signal.throwIfAborted();
+    setPlan(created);
+    return created;
+  }
+
+  function prepare(list: File[]) {
+    if (!list.length || busy) return;
+    void run(async (signal) => {
+      await discard();
+      signal.throwIfAborted();
+      setFiles(list);
+      setPlan(undefined);
+      const p = await hashAndCreate(list, signal);
+      const total = list.reduce((n, f) => n + f.size, 0);
+      const skipped = p.files.filter((s) => s.skip).length;
+      const pending = p.files.length - skipped;
       msg(
-        '已选 ' +
-          list.length +
-          ' 个文件 · ' +
-          (list.reduce((n, f) => n + f.size, 0) / 1048576).toFixed(1) +
-          ' MB · 已存在 ' +
-          p.files.filter((s) => s.skip).length +
-          ' 个',
+        skipped > 0
+          ? `已选 ${list.length} 个文件 · ${mb(total)} MB · 待传 ${pending} 个（已存在 ${skipped} 个）`
+          : `已选 ${list.length} 个文件 · ${mb(total)} MB`,
       );
     });
   }
-  function upload(p: Plan) {
+  function upload(list: File[], existing?: Plan) {
     void run(async (signal) => {
-      const url = '/transfers/' + p.id;
-      const current: Plan = await json(url);
-      let cursor = 0,
-        done = current.files.reduce((n, s) => n + s.offset, 0);
-      const total = files.reduce((n, f) => n + f.size, 0);
-      msg('发送中，请保持页面打开');
-      async function worker() {
-        while (cursor < files.length) {
-          const n = cursor++,
-            file = files[n],
-            slot = current.files[n];
-          for (let i = slot.offset; i < file.size; i += block) {
-            const blob = file.slice(i, i + block);
-            for (let attempt = 0; ; attempt++) {
-              signal.throwIfAborted();
-              try {
-                await json(
-                  url + '/files/' + slot.id + '/chunks/' + i / block,
-                  'PUT',
-                  blob,
-                  signal,
-                );
-                break;
-              } catch (e) {
-                if (attempt === 3) throw e;
-                await sleep(1000 * 2 ** attempt);
-              }
-            }
-            done += blob.size;
-            setProgress(done / total);
-          }
+      let active: Plan | undefined;
+      if (existing) {
+        try {
+          active = (await json(
+            '/transfers/' + existing.id,
+            'GET',
+            undefined,
+            signal,
+          )) as Plan;
+        } catch (e) {
+          if (!(e instanceof HttpError && e.status === 404)) throw e;
         }
       }
-      await Promise.all([worker(), worker()]);
+      const current = active ?? (await hashAndCreate(list, signal));
+      if (current.done) {
+        msg('发送完成 · 新增 ' + current.count + ' 个文件');
+        sessionStorage.removeItem('batchKey');
+        setPlan(undefined);
+        setFiles([]);
+        return;
+      }
+      const url = '/transfers/' + current.id;
+      const total = list.reduce((n, f) => n + f.size, 0);
+      const skipped = current.files.filter((s) => s.skip).length;
+      let cursor = 0,
+        done = current.files.reduce((n, s) => n + s.offset, 0),
+        finished = current.files.filter(
+          (s, idx) => s.skip || s.offset >= list[idx].size,
+        ).length;
+      const updateStatus = () => {
+        const ratio = total > 0 ? done / total : 1;
+        setProgress(ratio);
+        msg(
+          `发送中 · ${finished}/${list.length} · ${Math.round(ratio * 100)}% (${mb(done)}/${mb(total)} MB)`,
+        );
+      };
+      if (finished < list.length) {
+        updateStatus();
+        async function worker() {
+          while (cursor < list.length) {
+            const n = cursor++,
+              file = list[n],
+              slot = current.files[n];
+            if (slot.skip || slot.offset >= file.size) continue;
+            for (let i = slot.offset; i < file.size; i += block) {
+              const blob = file.slice(i, i + block);
+              for (let attempt = 0; ; attempt++) {
+                signal.throwIfAborted();
+                try {
+                  await json(
+                    url + '/files/' + slot.id + '/chunks/' + i / block,
+                    'PUT',
+                    blob,
+                    signal,
+                  );
+                  break;
+                } catch (e) {
+                  if (
+                    signal.aborted ||
+                    attempt === 3 ||
+                    (e instanceof HttpError && e.status < 500)
+                  )
+                    throw e;
+                  await sleep(1000 * 2 ** attempt);
+                }
+              }
+              signal.throwIfAborted();
+              done += blob.size;
+              updateStatus();
+            }
+            finished++;
+            updateStatus();
+          }
+        }
+        await Promise.all([worker(), worker()]);
+      } else {
+        setProgress(1);
+      }
       msg('电脑正在校验文件…');
       const count = await json(url + '/complete', 'POST', undefined, signal);
-      msg('发送完成 · 新增 ' + count + ' 个文件');
+      signal.throwIfAborted();
+      msg(
+        skipped > 0
+          ? `发送完成 · 新增 ${count} 个文件（跳过 ${skipped} 个已存在）`
+          : `发送完成 · 新增 ${count} 个文件`,
+      );
+      sessionStorage.removeItem('batchKey');
       setPlan(undefined);
+      setFiles([]);
     });
   }
+
+  async function downloadOne(item: Item, signal: AbortSignal) {
+    const tag = await json(
+      '/shares/current/ticket/' + item.id,
+      'POST',
+      undefined,
+      signal,
+    );
+    signal.throwIfAborted();
+    const a = document.createElement('a');
+    a.href = '/api/v1/download/' + tag;
+    a.download = item.name.split('/').pop()!;
+    a.click();
+  }
+
+  async function downloadEach(group: Item[], signal: AbortSignal) {
+    for (const [i, item] of group.entries()) {
+      signal.throwIfAborted();
+      msg(`正在逐个接收 ${i + 1} / ${group.length} · ${item.name}`);
+      await downloadOne(item, signal);
+      setProgress((i + 1) / group.length);
+      if (i + 1 < group.length) {
+        await sleep(300);
+        signal.throwIfAborted();
+      }
+    }
+    msg(`已逐个交给浏览器保存（共 ${group.length} 个文件）`);
+  }
+
   function download(group: Item[]) {
     void run(async (signal) => {
-      const data: Record<string, Uint8Array> = {};
+      if (group.length === 1) {
+        await downloadOne(group[0], signal);
+        msg('已交给浏览器保存');
+        return;
+      }
+      const limit = 128 * MiB;
+      if (group.reduce((n, item) => n + item.size, 0) > limit) {
+        await downloadEach(group, signal);
+        return;
+      }
+      const names = zipNames(group);
+      const data: Record<string, Uint8Array> = Object.create(null);
       let size = 0;
       for (const [i, item] of group.entries()) {
         msg('正在下载 ' + (i + 1) + ' / ' + group.length);
-        if (group.length === 1) {
-          const tag = await json(
-            '/shares/current/ticket/' + item.id,
-            'POST',
-            undefined,
-            signal,
-          );
-          const a = document.createElement('a');
-          a.href = '/api/v1/download/' + tag;
-          a.download = item.name.split('/').pop()!;
-          a.click();
-          break;
-        }
         const res = await request(resource(item), 'GET', undefined, signal);
-        const name = item.name.split('/').pop()!;
-
         size += Number(res.headers.get('content-length'));
-        if (size > 128 * 1024 * 1024)
-          throw Error('打包限 128 MB，请分批或单张下载');
-        data[i + 1 + '-' + name] = new Uint8Array(await res.arrayBuffer());
+        if (size > limit) {
+          await downloadEach(group, signal);
+          return;
+        }
+        data[names[i]] = new Uint8Array(await res.arrayBuffer());
         setProgress((i + 1) / group.length);
       }
-      if (group.length > 1)
-        save(
-          new Blob([zipSync(data, { level: 0 }).slice().buffer]),
-          'PikaFolio.zip',
-        );
+      save(
+        new Blob([zipSync(data, { level: 0 }).slice().buffer]),
+        any ? 'PikaSync.zip' : 'PikaFolio.zip',
+      );
       msg('已交给浏览器保存');
     });
   }
+
   return (
     <>
       <h1>
-        PikaFolio <span>快传</span>
+        {any ? 'PikaSync' : 'PikaFolio'} <span>快传</span>
       </h1>
-      <p>局域网明文连接 · 仅在私人 Wi-Fi 或个人热点使用</p>
-      <section aria-live="polite">
+      <p>
+        {any ? (
+          <>{info?.device_name} · 局域网明文连接 · 仅限私人 Wi-Fi 或个人热点</>
+        ) : (
+          '局域网明文连接 · 仅在私人 Wi-Fi 或个人热点使用'
+        )}
+      </p>
+      <section aria-live="polite" class={failed ? 'status error' : 'status'}>
         <strong>{message}</strong>
         {busy && access && (
-          <>
+          <div class="progress-row">
             <progress value={progress} />
             <button
               onClick={() => {
-                abort.current?.abort();
-                if (plan)
-                  void request('/transfers/' + plan.id, 'DELETE').catch(
-                    () => {},
-                  );
-                setPlan(undefined);
+                if (send) clear();
+                else {
+                  abort.current?.abort();
+                  msg('已取消');
+                }
               }}
             >
               取消
             </button>
-          </>
+          </div>
         )}
       </section>
+      {!session && info?.pin_pairing && (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            const data = new FormData(e.currentTarget);
+            const name = String(data.get('name')).trim();
+            localStorage.deviceName = name;
+            void run((signal) =>
+              connect(
+                { name: name || '网页设备', pin: String(data.get('pin')) },
+                signal,
+              ),
+            );
+          }}
+        >
+          <label>
+            6 位连接口令
+            <input
+              name="pin"
+              type="text"
+              inputMode="numeric"
+              pattern="[0-9]{6}"
+              maxLength={6}
+              required
+              autoComplete="one-time-code"
+              placeholder="000000"
+            />
+          </label>
+          <label>
+            设备名（可选）
+            <input
+              name="name"
+              maxLength={60}
+              placeholder="我的设备"
+              defaultValue={localStorage.deviceName || ''}
+            />
+          </label>
+          <button type="submit" disabled={busy} class="primary">
+            连接
+          </button>
+        </form>
+      )}
       {access && (
         <>
-          <nav>
-            {access.upload && (
+          {access.upload && access.download && (
+            <nav>
               <button
                 disabled={busy}
-                className={send ? 'active' : ''}
+                class={send ? 'active' : ''}
                 onClick={() => tab(true)}
               >
-                发送照片
+                {any ? '发送文件' : '发给电脑'}
               </button>
-            )}
-            {access.download && (
               <button
                 disabled={busy}
-                className={!send ? 'active' : ''}
+                class={!send ? 'active' : ''}
                 onClick={() => tab(false)}
               >
-                接收照片
+                {any ? '接收文件' : '接收照片'}
               </button>
-            )}
-          </nav>
+            </nav>
+          )}
           {send ? (
-            <section>
-              {['选择照片', '从文件选择 RAW / 原片'].map((text, i) => (
-                <label class="picker" key={text}>
-                  {text}
-                  <input
-                    disabled={busy}
-                    type="file"
-                    multiple
-                    accept={i ? undefined : 'image/*,video/quicktime'}
-                    onChange={(e) => {
-                      const input = e.currentTarget;
-                      if (input.files?.length)
-                        prepare([...Array.from(input.files)]);
-                      input.value = '';
-                    }}
-                  />
-                </label>
-              ))}
+            <section
+              onDragOver={(e) => {
+                if (any) e.preventDefault();
+              }}
+              onDrop={(e) => {
+                if (!any) return;
+                e.preventDefault();
+                if (e.dataTransfer) prepare(Array.from(e.dataTransfer.files));
+              }}
+            >
+              {(any ? ['选择文件'] : ['选择照片', '从文件选择 RAW / 原片']).map(
+                (text, i) => (
+                  <label class={busy ? 'picker disabled' : 'picker'} key={text}>
+                    {text}
+                    {any && <small>或拖拽多个文件到这里</small>}
+                    <input
+                      disabled={busy}
+                      type="file"
+                      multiple
+                      accept={any || i ? undefined : 'image/*,video/quicktime'}
+                      onChange={(e) => {
+                        const input = e.currentTarget;
+                        if (input.files?.length)
+                          prepare(Array.from(input.files));
+                        input.value = '';
+                      }}
+                    />
+                  </label>
+                ),
+              )}
+              {any && files.length > 0 && (
+                <ul>
+                  {files.map((f, i) => (
+                    <li key={i}>
+                      <span>{f.webkitRelativePath || f.name}</span>
+                      <small>{sizeText(f.size)}</small>
+                    </li>
+                  ))}
+                </ul>
+              )}
               <small>
-                请保持页面打开。系统相册可能转换原片，未选中配套 MOV
-                时只传静态照片。断线后可重选相同文件续传。
+                {any
+                  ? '请保持页面打开。中断后可直接点击重试续传。'
+                  : '请保持页面打开。系统相册可能转换原片，未选中配套 MOV 时只传静态照片。中断后可直接点击重试续传。'}
               </small>
-              {plan && (
+              <div class="actions">
                 <button
                   class="primary"
-                  disabled={busy}
-                  onClick={() => upload(plan)}
+                  disabled={busy || !files.length || (!plan && !failed)}
+                  onClick={() => upload(files, plan)}
                 >
-                  发送剩余 {plan.files.filter((s) => !s.skip).length} 个文件
+                  {!busy && failed && files.length > 0
+                    ? '重试发送'
+                    : any
+                      ? '开始发送'
+                      : '发送照片'}
                 </button>
-              )}
+                {!busy && files.length > 0 && (
+                  <button onClick={clear}>清除</button>
+                )}
+              </div>
             </section>
           ) : (
             <>
-              <p>下载后请按浏览器提示保存到相册。打包上限 128 MB。</p>
-              <button
-                class="primary"
-                disabled={busy || !selected.length}
-                onClick={() =>
-                  download(items.filter((i) => selected.includes(i.id)))
-                }
-              >
-                下载所选 · {selected.length}
-              </button>
+              <p>
+                {any
+                  ? '多选合计不超过 128 MB 自动打包，超过则自动逐个下载（请允许浏览器多文件下载）。'
+                  : '下载后请按浏览器提示保存到相册。超过 128 MB 将自动逐个下载。'}
+              </p>
+              {any && !items.length && <p>等待电脑共享文件</p>}
+              <div class="actions">
+                <button
+                  class="primary"
+                  disabled={busy || !selected.length}
+                  onClick={() =>
+                    download(items.filter((i) => selectedIds.has(i.id)))
+                  }
+                >
+                  下载所选 · {selected.length}
+                </button>
+                {items.length > 0 && (
+                  <button
+                    disabled={busy}
+                    onClick={() =>
+                      select(
+                        selected.length === items.length
+                          ? []
+                          : items.map((i) => i.id),
+                      )
+                    }
+                  >
+                    {selected.length === items.length ? '取消全选' : '全选'}
+                  </button>
+                )}
+              </div>
               <div class="grid">
                 {items.map((item) => (
                   <article key={item.id}>
-                    <Photo item={item} />
+                    <Photo item={item} report={report} />
                     <label>
                       <input
                         type="checkbox"
-                        checked={selected.includes(item.id)}
+                        checked={selectedIds.has(item.id)}
                         onChange={(e) =>
                           select(
                             e.currentTarget.checked
@@ -376,7 +865,12 @@ function App() {
                       />
                       {item.name}
                     </label>
-                    <button disabled={busy} onClick={() => download([item])}>
+                    <small class="size">{sizeText(item.size)}</small>
+                    <button
+                      class="dl"
+                      disabled={busy}
+                      onClick={() => download([item])}
+                    >
                       下载
                     </button>
                   </article>
