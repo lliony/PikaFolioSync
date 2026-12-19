@@ -1,6 +1,6 @@
 # PikaSync
 
-本仓库维护 Rust 传输核心 `crates/pikafolio-sync`、免安装手机网页 `mobile-web` 和独立的 Windows / macOS 快传客户端 [PikaSync](apps/lan-drop/)。PikaFolio 的桌面入口、图库扫描和成片渲染仍由主应用提供。[多端快传设计](docs/superpowers/specs/2026-12-18-multi-device-lan-transfer-design.md) 说明了两种模式和验收范围。
+本仓库维护 Rust 传输核心 `crates/pikafolio-sync`、免安装手机网页 `mobile-web` 和独立的 Windows / macOS 快传客户端 [PikaSync](apps/pikasync/)。PikaFolio 的桌面入口、图库扫描和成片渲染仍由主应用提供。[多端快传设计](docs/superpowers/specs/2026-12-18-multi-device-lan-transfer-design.md) 说明了两种模式和验收范围。
 
 ## 使用 PikaSync
 
@@ -16,12 +16,12 @@
 使用支持 2024 edition 的 Rust 稳定版和 Node.js 22.12+。macOS 需 Xcode Command Line Tools，Windows 需 MSVC C++ 构建工具、Windows SDK 和 WebView2。PikaSync 使用独立 Cargo 工作区和锁文件。以下命令从仓库根目录开始。
 
 ```sh
-cd apps/lan-drop
+cd apps/pikasync
 npm ci
 npm run tauri -- dev
 ```
 
-结束开发服务后，在 `apps/lan-drop` 验证桌面端。直接用 Cargo 构建时先生成 `dist/`。
+结束开发服务后，在 `apps/pikasync` 验证桌面端。直接用 Cargo 构建时先生成 `dist/`。
 
 ```sh
 npm run build
@@ -32,12 +32,23 @@ cargo test
 cargo build
 ```
 
-在 `apps/lan-drop` 执行对应平台的打包命令，产物位于 `src-tauri/target/release/bundle/`。本地调试包未配置发布证书或公证。[桌面构建工作流](.github/workflows/build-desktop.yml) 先验证内核，再分平台测试、打包并上传产物。
+在 `apps/pikasync` 执行对应平台的打包命令，产物位于 `src-tauri/target/release/bundle/`。本地调试包未配置发布证书或公证。[桌面构建工作流](.github/workflows/build-desktop.yml) 先验证内核，再分平台测试、打包并上传产物。
 
 | 平台 | 命令 | 产物 |
 | --- | --- | --- |
 | macOS | `npm run tauri -- build --bundles "app,dmg"` | `.app`、`.dmg` |
 | Windows | `npm run tauri -- build --bundles "nsis,msi"` | NSIS `.exe`、`.msi` |
+
+## 版本与在线更新
+
+桌面端版本号在 `apps/pikasync/package.json`、`apps/pikasync/package-lock.json`、`apps/pikasync/src-tauri/Cargo.toml` 和 `apps/pikasync/src-tauri/tauri.conf.json` 保持一致；变更记录同时维护于根目录 `CHANGELOG.md` 与 `apps/pikasync/src/changelog.ts`。
+
+在线更新清单地址为 `https://raw.githubusercontent.com/lliony/PikaSync/main/pikasync-update.json`。当前仓库默认未配置签名公钥，`pubkey` 留空且未开启 `createUpdaterArtifacts`，界面仅支持查看版本、日志与检查清单；启用正式在线更新时按以下顺序接入：
+
+1. 在本地安全目录生成 Tauri minisign 密钥对：`npm run tauri -- signer generate -w ~/.tauri/pikasync.key`（私钥与密码仅存本机或 CI Secret，禁止入库）。
+2. 将公钥填入 `apps/pikasync/src-tauri/tauri.conf.json` 的 `plugins.updater.pubkey`，并在 `bundle` 中开启 `"createUpdaterArtifacts": true`。
+3. 签名构建后运行 `node scripts/make-update-manifest.mjs <版本号> [darwin-aarch64|darwin-x86_64|windows-x86_64]` 生成被忽略的 `updates/pikasync-update.json`。
+4. 上传 Release 附件并核验 URL 可访问后，再将各平台条目合并提交到根目录 `pikasync-update.json`。
 
 ## 内核与网页验证
 
@@ -60,6 +71,6 @@ cargo test -- --include-ignored
 
 ## 集成到主应用
 
-主应用继续使用 `pikafolio-sync` 0.1.0 的源码副本和默认影像模式。确认要更新主应用后，运行 `sh scripts/vendor.sh "../PikaFolio"`。脚本仅复制核心库的 `src/*.rs`、`Cargo.toml` 和 `web/index.html` 到主应用的 `src-tauri/vendor/pikafolio-sync`。独立应用 `apps/lan-drop` 及其依赖不参与同步。更新后在主应用检查差异、构建、前后端测试和文档门禁。
+主应用继续使用 `pikafolio-sync` 0.1.0 的源码副本和默认影像模式。确认要更新主应用后，运行 `sh scripts/vendor.sh "../PikaFolio"`。脚本仅复制核心库的 `src/*.rs`、`Cargo.toml` 和 `web/index.html` 到主应用的 `src-tauri/vendor/pikafolio-sync`。独立应用 `apps/pikasync` 及其依赖不参与同步。更新后在主应用检查差异、构建、前后端测试和文档门禁。
 
 默认影像模式只接收照片和视频，先在快传收件箱的 `.pika-parts` 分块暂存，校验后按日期和相对目录保存。断点依赖 SHA-256 和临时文件长度，过期分块在对应目录下次建批时清理。文件头只做基本格式筛查，最终解码交给图库。原图和编辑数据库不会同步删除。

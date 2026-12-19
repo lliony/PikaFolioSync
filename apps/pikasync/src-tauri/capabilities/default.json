@@ -1,0 +1,13 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "主窗口订阅原生拖放事件并允许读取版本号、检查应用更新及重启更新；文件选择和目录打开由受限的 Rust 命令执行。",
+  "windows": ["main"],
+  "permissions": [
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "core:app:allow-version",
+    "updater:default",
+    "process:allow-restart"
+  ]
+}

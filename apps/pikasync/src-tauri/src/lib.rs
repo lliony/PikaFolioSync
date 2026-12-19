@@ -45,6 +45,17 @@ async fn with_desktop<T: Send + 'static>(
 }
 
 #[tauri::command]
+fn updater_configured(app: AppHandle) -> bool {
+    app.config()
+        .plugins
+        .0
+        .get("updater")
+        .and_then(|value| value.get("pubkey"))
+        .and_then(Value::as_str)
+        .is_some_and(|key| !key.trim().is_empty())
+}
+
+#[tauri::command]
 async fn get_state(app: AppHandle, revision: Option<u64>) -> Reply<Value> {
     with_desktop(app, move |d| Ok(d.status(revision))).await
 }
@@ -170,6 +181,8 @@ async fn send_files(
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_process::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(Client::default())
         .manage(Dropped::default())
         .setup(|app| {
@@ -200,6 +213,7 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            updater_configured,
             get_state,
             refresh_interfaces,
             configure,

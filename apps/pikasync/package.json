@@ -6,10 +6,13 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
+    "test": "node --test tests/updater.test.mjs",
     "tauri": "tauri"
   },
   "dependencies": {
     "@tauri-apps/api": "~2.12.4",
+    "@tauri-apps/plugin-process": "^2.4.0",
+    "@tauri-apps/plugin-updater": "^2.14.1",
     "preact": "^11.3.0"
   },
   "devDependencies": {

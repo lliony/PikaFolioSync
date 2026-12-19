@@ -55,7 +55,7 @@
    - 需在应用说明/文档中提示用户：macOS 首次使用需允许“本地网络”权限，Windows 首次启动需允许防火墙局域网入站，接收目录需位于支持硬链接的本地文件系统（APFS / NTFS / ext4，非 exFAT/FAT32）。
 2. **仓库约定约束**：
    - `mobile-web` 修改后必须运行 `npm run build` 生成 `crates/pikafolio-sync/web/index.html`，禁止手改嵌入产物。
-   - 在 `README.md` 与 `AGENTS.md` 中明确说明：`crates/pikafolio-sync` 继续作为被 `scripts/vendor.sh` 同步的核心库，而 `apps/lan-drop` 是本仓库内独立的桌面应用例外目录。
+   - 在 `README.md` 与 `AGENTS.md` 中明确说明：`crates/pikafolio-sync` 继续作为被 `scripts/vendor.sh` 同步的核心库，而 `apps/pikasync` 是本仓库内独立的桌面应用例外目录。
 3. **安全与传输限额**：
    - 仅绑定用户选择的私有 IPv4 地址（测试允许 loopback）。
    - 网页端走局域网 HTTP，界面明确提示“仅限私人 Wi-Fi 或个人热点”；明文 HTTP 下主屏入口作为独立 Web 快捷方式工作，不依赖 Service Worker。
@@ -84,7 +84,7 @@ PikaSync/
 │       ├── assets.rs                   # 新增顶层模块：内嵌 manifest/SVG/PNG，随 vendor.sh 自动复制
 │       └── tests.rs
 ├── mobile-web/                         # 嵌入内核的 Web 前端（media / any 双模式）
-├── apps/lan-drop/                      # 新增：独立 Tauri 2 桌面应用（Win / Mac）
+├── apps/pikasync/                      # 新增：独立 Tauri 2 桌面应用（Win / Mac）
 │   ├── package.json
 │   ├── index.html
 │   ├── src/                            # 桌面端 UI（Preact + TypeScript + Vite）
@@ -105,7 +105,7 @@ PikaSync/
 仅提供清晰的两个预设（避免零散组合爆炸）：
 - `ServiceOptions::default()`（`MediaOnly` 预设，与现有 `PikaFolio` 行为 100% 一致）：
   - `policy = FilePolicy::MediaOnly`、`device_name = "PikaFolio 电脑"`、`inbox_dir = Some("快传收件箱")`、`date_subdir = true`、`dedup = true`、`preferred_port = None`、`pin_pairing = false`、`mdns_service = "_pikafolio._tcp.local."`。
-- `ServiceOptions::lan_drop(device_name)`（`AnyFile` 预设，供 `apps/lan-drop` 使用）：
+- `ServiceOptions::lan_drop(device_name)`（`AnyFile` 预设，供 `apps/pikasync` 使用）：
   - `policy = FilePolicy::AnyFile`、`device_name = <净化后的设备名>`、`inbox_dir = None`（直接落盘至用户所选接收目录）、`date_subdir = false`、`dedup = false`、`preferred_port = Some(53317)`、`pin_pairing = true`、`mdns_service = "_pikadrop._tcp.local."`。
 
 新增 `Service::start_with_options(ip, target, db, shares, options, imported)`；保留原 `Service::start(...)` 签名并委托默认预设。若配置了 `inbox_dir`，建服务与建批时对其执行单段安全名校验（禁止 `/`、`..`、控制字符、保留名等）。
@@ -155,7 +155,7 @@ PikaSync/
   - **撤销与发布严格互斥**：`Batch::finish()` 的最终 `session_id` 复核与硬链接落盘步骤，与 `disconnect()` 共享同一互斥锁串行化执行——要么发布在断开前完整落盘，要么断开先生效并令发布在创建任何成品前中止，绝不交错。
   - 下载票据绑定 `(session_id, secure, shares_version, key, created_at)`，签发与兑换在同一锁内原子校验；`disconnect()` 立即触发会话取消令牌，中断进行中的文件下载流与 SSE 流；`set_shares()` 递增 `shares_version`、清空旧票据并取消旧下载流。
 - **mDNS 与 TLS 策略核对（兼容旧端 404）**：
-  - `apps/lan-drop` 使用 `_pikadrop._tcp.local.`，TXT 附带净化后的 `name`；mDNS 与明文 `/identity` 均仅作展示提示（限制私有 IPv4、非零端口、剔除控制字符且 UTF-8 ≤ 60 字节，异常则回退显示 `ip:port`）。
+  - `apps/pikasync` 使用 `_pikadrop._tcp.local.`，TXT 附带净化后的 `name`；mDNS 与明文 `/identity` 均仅作展示提示（限制私有 IPv4、非零端口、剔除控制字符且 UTF-8 ≤ 60 字节，异常则回退显示 `ip:port`）。
   - 电脑直连保留严格的 12 位十六进制证书指纹核对、自签名证书限定信任根与私有/回环 IP 校验；**仅在证书校验通过后的 TLS 通道内**请求 `GET /api/v1/info` 核对对方 `policy`：若返回 `404`（旧版 `pikafolio-sync` 无 `/info` 接口），兼容按 `MediaOnly` 处理；当对方为 `MediaOnly` 且待发清单含非影像文件时，传输前立即中止并提示“对方仅支持接收照片和视频”。
 - **公开与增量接口（向后兼容）**：
   - `GET /api/v1/info`：返回 `{ policy, device_name, pin_pairing }`（不含任何口令/密钥）。
@@ -177,7 +177,7 @@ PikaSync/
     - **单飞状态轮询与错误区分**：已连接状态下以单飞请求每 2 秒轮询 `/api/v1/status`（通过请求序号丢弃过期乱序响应）；检测到 `shares_version` 或 `count` 变化自动刷新 `/shares/current`；`/status` 返回 `403` 时清理 `sessionStorage.token`、清空勾选、中止旧传输并回到连接页提示“连接已断开”；单个资源/票据 `403` 则仅刷新文件列表并提示“文件列表已更新”，不误登出。
 - **主屏快捷入口**：`mobile-web/index.html` 引入 `manifest.webmanifest`、`apple-touch-icon.png` 与 `apple-mobile-web-app-capable`；手机端单栏触控友好，iPad 与桌面浏览器自适应宽屏。
 
-### 5.4 桌面原生客户端（`apps/lan-drop/`，Tauri 2）
+### 5.4 桌面原生客户端（`apps/pikasync/`，Tauri 2）
 
 #### 界面草图（单窗口极简布局）
 
@@ -228,9 +228,9 @@ PikaSync/
 3. 浏览器验证：
    - `scripts/browser.py`（`MediaOnly` 模式）原样全过；
    - 补充 `AnyFile` 模式 Playwright 回环验证（裸 URL 口令配对、非图片文件上传与断点重试、动态 `set_shares` 自动刷新与单文件/ZIP 下载、电脑断开后 403 状态清理）。
-4. 桌面应用（`apps/lan-drop`）：
+4. 桌面应用（`apps/pikasync`）：
    - 前端 `tsc --noEmit` 与 `vite build` 通过；
-   - `apps/lan-drop/src-tauri` 下 `cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、`cargo test`、`cargo build` 通过；
+   - `apps/pikasync/src-tauri` 下 `cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、`cargo test`、`cargo build` 通过；
    - macOS 本地实际启动桌面应用并确认窗口渲染与内置服务正常工作；
    - 交付 Windows/macOS 打包配置与 GitHub Actions 构建工作流（Windows 实机打包/防火墙验证在 CI 或 Windows 机器执行）。
 5. 主应用集成与规范门禁：

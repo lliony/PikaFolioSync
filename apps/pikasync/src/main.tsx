@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { api, listenForDrops, type Destination, type Service, type State } from './api';
 import { Files, type Actions, type Run } from './files';
 import { Icon } from './icons';
+import { UpdateModals, VersionButton, useUpdater, type UpdaterController } from './update-ui';
 import './style.css';
 
 type Panel = Actions & { state: State };
@@ -40,7 +41,7 @@ function Copy({ value, label }: { value: string; label: string }) {
   </span>;
 }
 
-function Header({ state, run, busy }: Panel) {
+function Header({ state, run, busy, updater }: Panel & { updater: UpdaterController }) {
   const [draft, setDraft] = useState<string | null>(null);
   const { config, interfaces, service } = state;
   const selected = interfaces.includes(config.last_ip || '') ? config.last_ip! : '';
@@ -49,6 +50,7 @@ function Header({ state, run, busy }: Panel) {
     <div class="brand">
       <img src={new URL('./logo.svg', import.meta.url).href} width="36" height="36" alt=""/>
       <h1>PikaSync <span>局域网快传</span></h1>
+      <VersionButton updater={updater}/>
     </div>
     <form onSubmit={event => {
       event.preventDefault();
@@ -186,6 +188,7 @@ function Footer({ state: { service: s }, run, busy }: Panel) {
 }
 
 function App() {
+  const updater = useUpdater();
   const [state, setState] = useState<State>();
   const [error, setError] = useState('');
   const [offline, setOffline] = useState('');
@@ -243,7 +246,7 @@ function App() {
     {offline && <button onClick={poll}>重试</button>}
   </main>;
   return <main>
-    <Header state={state} {...actions}/>
+    <Header state={state} updater={updater} {...actions}/>
     {(error || offline) && <div class="error" role="alert">
       <span>{offline || error}</span>
       {offline ? <button onClick={poll}>重试</button> :
@@ -260,6 +263,7 @@ function App() {
       </div>
     </div>
     <Footer state={state} {...actions}/>
+    <UpdateModals updater={updater}/>
   </main>;
 }
 

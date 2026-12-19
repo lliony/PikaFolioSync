@@ -14,6 +14,8 @@ const paths = {
   wifi: 'M2 8a16 16 0 0 1 20 0M5 12a11 11 0 0 1 14 0m-11 4a6 6 0 0 1 8 0m-4 4h.01',
   share: 'M4 7h16l-5-5m5 5-5 5m5 5H4l5-5m-5 5 5 5',
   qr: 'M3 3h7v7H3Zm11 0h7v7h-7ZM3 14h7v7H3Zm11 0v3h3v4m4-7v3m0 4h.01M14 21h.01',
+  download: 'M12 3v12m-5-5 5 5 5-5M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2',
+  info: 'M12 16v-4m0-4h.01M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Z',
 };
 
 export function Icon({ name, size = 16 }: { name: keyof typeof paths; size?: number }) {

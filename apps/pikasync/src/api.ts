@@ -60,6 +60,7 @@ export const api = {
     invoke<void>('remove_files', { destination, name }),
   send: (address: string, fingerprint: string, disconnectCode?: string) =>
     invoke<void>('send_files', { address, fingerprint, disconnectCode }),
+  updaterConfigured: () => invoke<boolean>('updater_configured'),
 };
 
 export function listenForDrops(hover: (area: Destination | null) => void,
